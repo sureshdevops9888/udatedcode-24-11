@@ -1,0 +1,70 @@
+---
+# tasks file for roles/pre-config-common
+- name: Package Installation in Oracle Linux - Common Servers
+  dnf:
+    name: '{{pkgs}}'
+    state: latest
+    update_cache: true
+
+
+- name: Validate appfs variable present
+  assert:
+    that:
+      - appfs is defined
+      - appfs | length > 0
+    fail_msg: "To run this installation 'appfs' list in the form of variable is required."
+
+- name: Build map of VGs
+  set_fact:
+    vgs_map: "{{ vgs_map | default({}) | combine({ item.vg: (vgs_map[item.vg] | default([])) + [ item ] }) }}"
+  loop: "{{ appfs }}"
+  loop_control:
+    label: "{{ item.vg }}:{{ item.mount }}"
+
+# - name: Display VG mapping
+#   debug:
+#     var: vgs_map
+
+# Separate novg entries from regular entries
+- name: Separate {{novg}} entries from regular entries
+  set_fact:
+    appfs_novg: "{{ appfs | selectattr('vg', 'equalto', novg) | list }}"
+    appfs_filtered: "{{ appfs | rejectattr('vg', 'equalto', novg) | list }}"
+
+# - name: Display entry counts
+#   debug:
+#     msg: 
+#       - "Processing {{ appfs_filtered | length }} regular entries"
+#       - "Processing {{ appfs_novg | length }} {{novg}} entries separately"
+
+- name: Get list of existing LVs
+  shell: lvs --noheadings -o vg_name,lv_name --separator=':' 2>/dev/null | awk '{print $1}' || true
+  register: existing_lvs
+  changed_when: false
+  failed_when: false
+
+- name: Parse existing LVs into list
+  set_fact:
+    existing_lv_list: "{{ existing_lvs.stdout_lines | default([]) | map('trim') | list }}"
+
+- name: Display existing LVs
+  debug:
+    msg: "Existing LVs: {{ existing_lv_list }}"
+
+- name: Include regular VG tasks
+  include_tasks: fsreguler.yml
+  when: appfs_filtered | length > 0
+
+# - name: Include novg tasks
+#   include_tasks: fsora.yml
+#   when: appfs_novg | length > 0
+
+- name: Mount Shared Filesystems
+  mount:
+    path: "{{item.mountP}}"
+    src: "{{item.efssrc}}"
+    fstype: nfs
+    opts: "nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2"
+    state: mounted
+  loop: "{{sharedfs}}"
+  when: item.efssrc is defined and item.efssrc|length > 0  

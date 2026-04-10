@@ -1,0 +1,14 @@
+- name: check mount point {{ item }}
+  shell: mountpoint {{ item }}
+  register: mount_stat
+  failed_when: False
+  changed_when: False
+
+- name: state of {{item}}
+  debug:
+   msg: "{{item}} is mounted"
+  when: mount_stat.stdout == '{{item}} is a mountpoint'
+- name: stat of {{item}}
+  fail:
+   msg: "{{item}} does't exist"
+  when: mount_stat.rc != 0

@@ -1,0 +1,7 @@
+---
+# defaults file for roles/pre-config-common
+INSTALL_BASEDIR: '{{installer_dump}}/oracleDB19/19.0.0'
+
+oracle_base: "/oracle/{{ sapSid}}"
+oracle_home: "{{ oracle_base }}/19.0.0"
+

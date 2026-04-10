@@ -1,0 +1,37 @@
+---
+# defaults file for roles/pre-config-common
+## DB Package
+pkgs:
+  - oracle-database-preinstall-19c
+  - bc
+  - binutils
+  - compat-openssl10
+  - elfutils-libelf
+  - elfutils-libelf-devel
+  - fontconfig
+  - glibc
+  - glibc-devel
+  - ksh
+  - libaio
+  - libaio-devel
+  - libXrender
+  - libX11
+  - libXau
+  - libXi
+  - libXtst
+  - libgcc
+  - libnsl
+  - librdmacm
+  - libstdc++
+  - libstdc++-devel
+  - libxcb
+  - libibverbs
+  - libasan
+  - liblsan
+  - make
+  - policycoreutils
+  - policycoreutils-python-utils
+  - rng-tools
+  - smartmontools
+  - sysstat
+

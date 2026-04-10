@@ -1,0 +1,154 @@
+---
+# tasks file for roles/pre-config-common
+- name: Check if oracle FS exist
+  stat:
+    path: "{{item}}"
+  register: sharedfs
+  loop:
+    - '/oracle'
+
+
+# - name: Assigning Permissions on /sapmnt
+#   file:
+#     path: '/sapmnt'
+#     state: directory
+#     mode: '0775'
+#     group: sapsys
+#   when: sharedfs.results[0].stat.exists
+
+# - name: Assigning Permissions on /usr/sap/trans
+#   file:
+#     path: '/usr/sap/trans'
+#     state: directory
+#     mode: '0775'
+#     group: sapsys
+#   when: sharedfs.results[1].stat.exists
+
+# - name: Assigning Permissions on /interfaces
+#   file:
+#     path: '/interfaces'
+#     state: directory
+#     mode: '0775'
+#     group: sapsys
+#   when: sharedfs.results[2].stat.exists
+
+
+- name: DB Server || Ensure ORACLE_HOME is empty
+  file:
+    path: "{{ oracle_home }}"
+    state: absent
+  become: true
+  register: oracle_home
+
+- name: DB Server || Oracle_Home Status
+  debug:
+    msg: "ORACLE_HOME is empty"
+  when: oracle_home.changed
+
+- name: DB Server || Create ORACLE_HOME directory
+  file:
+    path: "{{ oracle_home }}"
+    state: directory
+    owner: oracle
+    group: oinstall
+    mode: '0755'
+
+# - name: DB Server || Copy Oracle software zip
+#   copy:
+#     src: "{{ software_zip_src }}"
+#     dest: "{{ software_zip_dest }}"
+#     owner: "{{ oracle_owner }}"
+#     group: "{{ oracle_group }}"
+#     mode: '0644'
+#   when: software_zip_src and software_zip_dest is defined
+
+
+# - name: DB Server || Unzip Oracle software
+#   unarchive:
+#     src: "{{ software_zip_dest }}"
+#     dest: "{{ oracle_home }}"
+#     remote_src: yes
+#     owner: "{{ oracle_owner }}"
+#     group: "{{ oracle_group }}"
+
+
+- name: DB Server || Create oraInst.loc
+  template:
+    src: orainst.loc.j2
+    dest: /etc/oraInst.loc
+    owner: oracle
+    group: oinstall
+    mode: '0644'
+
+
+- name: DB Server || Ensure /etc/oratab exists
+  file:
+    path: /etc/oratab
+    state: touch
+    owner: oracle
+    group: oinstall
+    mode: '0664'
+
+
+- name: DB Server || Remove /oracle/oraInventory if exists
+  file:
+    path: /oracle/oraInventory
+    state: absent
+
+- name: DB Server || Set umask for oracle user
+  lineinfile:
+    path: /home/oracle/.bash_profile
+    line: 'umask 022'
+    create: yes
+
+
+- name: DB Server || Set environment variables for Oracle
+  blockinfile:
+    path: /home/oracle/.bash_profile
+    block: |
+      export DB_SID={{ oracle_sid }}
+      export ORACLE_BASE={{ oracle_base }}
+      export ORACLE_HOME={{ oracle_home }}
+      export IHRDBMS={{ oracle_home }}
+      export OHRDBMS={{ oracle_base }}/19
+      export SAPDATA_HOME={{ oracle_base }}
+      export PATH=$ORACLE_HOME/bin:$ORACLE_HOME/OPatch:$PATH
+      export SHLIB_PATH=$ORACLE_HOME/lib
+      export SBPFUSER=/usr/sbin/fuser
+      export CV_ASSUME_DISTID=OEL8
+      unset LD_LIBRARY_PATH
+
+- name: DB Server || Run SAP RUNINSTALLER
+  shell: |
+    source /home/oracle/.bash_profile
+    ./runInstaller -verbose -ohverify -ohcheck -ohregister -ohsapcfg -silent -oracle_base $ORACLE_BASE -install_home $IHRDBMS -runtime_home $OHRDBMS -osgroup_dba dba -osgroup_oper oper -osgroup_backupdba oper -ignorePrereqWarnings
+  args:
+    chdir: "{{ INSTALL_BASEDIR }}"
+  become_user: "oracle"
+
+# - name: Check install log for exit code
+#   shell: grep 'exit code' /oracle/{{ oracle_sid }}/orainstall/19cinstall*.log
+#   register: install_log
+
+
+- name: Create softlink for ORACLE_HOME
+  file:
+    src: "{{ oracle_home }}"
+    dest: "{{ oracle_base }}/19"
+    state: link
+    owner: oracle
+    group: oinstall
+
+- name: Run root.sh
+  script: "{{ oracle_home }}/root.sh"
+
+- name: Update oratab entry
+  lineinfile:
+    path: /etc/oratab
+    line: "{{ oracle_sid }}:{{ oracle_home }}:N"
+    owner: oracle
+    group: oinstall
+    mode: '0664'
+
+
+

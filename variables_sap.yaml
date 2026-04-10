@@ -1,0 +1,150 @@
+sapSid: ""
+masterPassword: ""
+stack: ""
+dbinstno: "00"
+ascsinstno: "01"
+pasinstno: "00"
+aasinstno: "00"
+dbvhost: ""
+ascsvhost: ""
+pasvhost: ""
+virtualhost: ""
+installer_dump: "/software_dump"
+
+
+timezone: "America/New_York"
+tmpfs_size: "512M"
+
+## Database Variables 
+oracledb_version: '19'
+sap_media_dump: '/sapsoftwaredump'
+sap_media_source: 'svm-084739a36504555fa.fs-0ef1f76b4284fb5bd.fsx.us-east-1.amazonaws.com:/vol1'
+
+## App Variables
+ascsvhost: ""
+
+## GID Info
+gsec:
+  - name: dba
+    gid: '800'
+  - name: oper
+    gid: '111'
+  - name: sapsys
+    gid: '801'
+  - name: oracle
+    gid: '700'
+  - name: oinstall
+    gid: '804'
+  - name: sapinst
+    gid: '803'
+
+## UID Info
+account:
+  - name: orasit
+    uid: '9000'
+  - name: '{{sapSid|lower}}adm'
+    uid: '1001'
+  - name: smdadm
+    uid: '9200'
+  - name: sapadm
+    uid: '9201'
+  - name: oracle
+    uid: '501'
+  - name: rmjadm
+    uid: 8100
+
+## 
+## sap SIDAdm uid
+uid: '1001'
+
+
+### Below is the example sample for dbfs entries
+novg: vgorasap
+sapora_mounts: 
+ - {"mount": "/oracle", "size":"5"}
+ - {"mount": "/oracle/{{ sapSid|upper }}", "size":"50"}
+ - {"mount": "/usr/sap", "size":"10"}
+dbfs:
+ - mount: /oracle
+   disk_size_ingb: 65
+   vg: vgorasap
+ - mount: /oracle/{{sapSid|upper}}/flashback
+   disk_size_ingb: 50
+   vg: vgflashback
+ - mount: /redwood
+   disk_size_ingb: 5
+   vg: lbredwood
+ - mount: /oracle/{{sapSid|upper}}/sapdata1
+   disk_size_ingb: 5632
+   vg: vgdata
+ - mount: /oracle/{{sapSid|upper}}/sapdata2
+   disk_size_ingb: 5632
+   vg: vgdata
+ - mount: /oracle/{{sapSid|upper}}/sapdata3
+   disk_size_ingb: 5632
+   vg: vgdata
+ - mount: /oracle/{{sapSid|upper}}/origlogA
+   disk_size_ingb: 11
+   vg: vgoriglog
+ - mount: /oracle/{{sapSid|upper}}/origlogb
+   disk_size_ingb: 11
+   vg: vgoriglog
+ - mount: /oracle/{{sapSid|upper}}/mirrlogA
+   disk_size_ingb: 11
+   vg: vgmirrlog
+ - mount: /oracle/{{sapSid|upper}}/mirrlogb
+   disk_size_ingb: 11
+   vg: vgmirrlog
+ - mount: swap1
+   disk_size_ingb: 64
+   vg: swap
+  
+appfs:
+ - mount: /oracle
+   disk_size_ingb: 65
+   vg: vgorasap
+ - mount: /oracle/{{sapSid|upper}}/flashback
+   disk_size_ingb: 50
+   vg: vgflashback
+ - mount: /redwood
+   disk_size_ingb: 5
+   vg: lbredwood
+ - mount: /oracle/{{sapSid|upper}}/sapdata1
+   disk_size_ingb: 5632
+   vg: vgdata
+ - mount: /oracle/{{sapSid|upper}}/sapdata2
+   disk_size_ingb: 5632
+   vg: vgdata
+ - mount: /oracle/{{sapSid|upper}}/sapdata3
+   disk_size_ingb: 5632
+   vg: vgdata
+ - mount: /oracle/{{sapSid|upper}}/origlogA
+   disk_size_ingb: 11
+   vg: vgoriglog
+ - mount: /oracle/{{sapSid|upper}}/origlogb
+   disk_size_ingb: 11
+   vg: vgoriglog
+ - mount: /oracle/{{sapSid|upper}}/mirrlogA
+   disk_size_ingb: 11
+   vg: vgmirrlog
+ - mount: /oracle/{{sapSid|upper}}/mirrlogb
+   disk_size_ingb: 11
+   vg: vgmirrlog
+ - mount: swap1
+   disk_size_ingb: 64
+   vg: swap
+
+sharedfs:
+ - mountP: /sapmnt/{{sapSid|upper}}
+   efssrc: ''
+   parm: '{{sapSid|lower}}adm:sapsys'
+ - mountP: /usr/sap/trans
+   efssrc: ''
+   parm: '{{sapSid|lower}}adm:sapsys'
+ - mountP: /sapsw
+   efssrc: ''
+   parm: 'root:root'
+ - mountP: /sapexp
+   efssrc: ''
+   parm: 'root:root'
+ 

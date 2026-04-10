@@ -1,0 +1,197 @@
+---
+# ========== NOVG ({{novg}}) SPECIFIC TASKS ==========
+- name: Run the facts to gether disk status
+  setup:
+    filter: ansible_devices
+
+- name: "[{{novg}}] Check if {{novg}} VG exists"
+  shell: vgs --noheadings -o vg_name {{ novg }} 2>/dev/null | awk '{print $1}' || true
+  register: novg_exists
+  changed_when: false
+  failed_when: false
+
+- name: "[{{novg}}] Display {{novg}} VG status"
+  debug:
+    msg: "{{novg}} VG exists: {{ (novg_exists.stdout | trim == novg) | ternary('Yes', 'No') }}"
+
+- name: "[{{novg}}] Display entries to process"
+  debug:
+    msg: "Processing {{ dbfs_novg | length }} entries for {{novg}} VG"
+
+- name: "[{{novg}}] Show mount points"
+  debug:
+    msg: "{{ dbfs_novg | map(attribute='mount') | list }}"
+
+# ========== CREATE NOVG VG IF IT DOESN'T EXIST ==========
+- block:
+    - name: "[{{novg}}] Calculate total disk size needed for {{novg}} VG"
+      set_fact:
+        novg_total_size: "{{ dbfs_novg | map(attribute='disk_size_ingb') | sum }}"
+        novg_disk_count: "{{ dbfs_novg | length }}"
+
+    - name: "[{{novg}}] Display {{novg}} VG requirements"
+      debug:
+        msg:
+          - "Total size needed: {{ novg_total_size }}GB"
+          - "Number of filesystems: {{ novg_disk_count }}"
+
+    - name: "[{{novg}}] Get available blank disks for {{novg}} VG"
+      set_fact:
+        novg_available_disks: >-
+          {{
+            novg_available_disks | default([]) + [{
+              'disk': '/dev/' + item.key,
+              'size_raw': (item.value.size | default('0 GB')),
+              'size_gb': (
+                (
+                  item.value.size is defined and
+                  item.value.size != '' and
+                  item.value.size.split(' ') | length > 1 and
+                  item.value.size.split(' ')[1] == 'TB'
+                )
+                | ternary(
+                    (item.value.size.split(' ')[0] | float * 1024) | int,
+                    (
+                      item.value.size is defined and 
+                      item.value.size != '' and
+                      item.value.size.split(' ') | length > 0
+                    )
+                    | ternary(
+                        (item.value.size.split(' ')[0] | float) | int,
+                        0
+                      )
+                  )
+              )
+            }]
+          }}
+      when:
+        - not item.value.partitions
+        - not item.value.holders
+        - item.key not in ['fd0', 'sr0']
+        - not item.key is match("dm-.*")
+        - not item.key is match("loop.*")
+      loop: "{{ ansible_devices | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: "[{{novg}}] Display available disks"
+      debug:
+        var: novg_available_disks
+
+    - name: "[{{novg}}] Select disks for {{novg}} VG (disks >= total size needed)"
+      set_fact:
+        novg_selected_disks: "{{ novg_available_disks | selectattr('size_gb', 'equalto', novg_total_size | int) | map(attribute='disk') | list }}"
+
+    - name: "[{{novg}}] Display selected disks"
+      debug:
+        msg: "Selected disks for {{novg}}: {{ novg_selected_disks }}"
+
+    - name: "[{{novg}}] Validate sufficient disk space available"
+      assert:
+        that:
+          - novg_selected_disks | length > 0
+        fail_msg: >
+          No suitable disks found for {{novg}} VG. Need at least {{ novg_total_size }}GB.
+          Available disks: {{ novg_available_disks | map(attribute='disk') | list }}
+
+    - name: "[{{novg}}] Create Physical Volume for {{novg}}"
+      command: pvcreate {{ novg_selected_disks[0] }}
+      args:
+        creates: /dev/{{ novg_selected_disks[0] | basename }}
+
+    - name: "[{{novg}}] Create Volume Group {{novg}}"
+      community.general.lvg:
+        vg: "{{ novg }}"
+        pvs: "{{ novg_selected_disks[0] }}"
+        state: present
+
+    - name: "[{{novg}}] Verify {{novg}} VG was created"
+      shell: vgs --noheadings -o vg_name {{ novg }} 2>/dev/null | awk '{print $1}' || true
+      register: novg_verify
+      changed_when: false
+      failed_when: novg_verify.stdout | trim != novg
+
+    - name: "[{{novg}}] Display success message"
+      debug:
+        msg: "{{novg}} VG created successfully on {{ novg_selected_disks[0] }}"
+
+  when: novg_exists.stdout | trim != novg
+
+#========== CREATE LOGICAL VOLUMES ==========
+# - name: "[{{novg}}] Create logical volumes (not last)"
+#   lvol:
+#     vg: "{{ novg }}"
+#     lv: '{{ item.mount | replace("/","",1) | replace("/","_") }}_vol'
+#     size: "{{ item.disk_size_ingb }}g"
+#     state: present
+#   loop: "{{ dbfs_novg }}"
+#   when: 
+#     - item != (dbfs_novg | last)
+#     - (novg ~ ':' ~ (item.mount | replace("/","",1) | replace("/","_")) ~ '_vol') not in existing_lv_list
+#   loop_control:
+#     label: "VG: {{ novg }}, LV: {{ item.mount | replace('/','',1) | replace('/','_') }}_vol, Size: {{ item.disk_size_ingb }}GB"
+
+- name: "[{{novg}}] Create logical volumes "
+  lvol:
+    vg: "{{ novg }}"
+    lv: '{{ item.mount | replace("/","",1) | replace("/","_") }}_vol'
+    size: "{{ item.size }}g"
+    state: present
+  loop: "{{sapora_mounts}}"
+
+# - name: "[{{novg}}] Create last logical volume with remaining space"
+#   lvol:
+#     vg: "{{ novg }}"
+#     lv: '{{ item.mount | replace("/","",1) | replace("/","_") }}_vol'
+#     size: 100%FREE
+#     state: present
+#   loop: "{{ dbfs_novg }}"
+#   when: 
+#     - item == (dbfs_novg | last)
+#     - (novg ~ ':' ~ (item.mount | replace("/","",1) | replace("/","_")) ~ '_vol') not in existing_lv_list
+#   loop_control:
+#     label: "VG: {{ novg }}, LV: {{ item.mount | replace('/','',1) | replace('/','_') }}_vol (using 100%FREE)"
+
+- name: "[{{novg}}] Check existing filesystems"
+  command: blkid -o value -s TYPE /dev/{{ novg }}/{{ item.mount | replace("/","",1) | replace("/","_") }}_vol
+  register: novg_fs_check
+  changed_when: false
+  failed_when: false
+  loop: "{{sapora_mounts}}"
+  loop_control:
+    label: "{{ item.mount }}"
+
+- name: "[{{novg}}] Format new filesystems with XFS"
+  filesystem:
+    fstype: xfs
+    dev: /dev/{{ novg }}/{{ item.item.mount | replace("/","",1) | replace("/","_") }}_vol
+  loop: "{{ novg_fs_check.results }}"
+  when: item.rc != 0
+  loop_control:
+    label: "Formatting {{ item.item.mount }}"
+
+- name: "[{{novg}}] Ensure mount points exist"
+  file:
+    path: "{{ item.mount }}"
+    state: directory
+    mode: '0755'
+  loop: "{{sapora_mounts}}"
+  loop_control:
+    label: "Creating directory {{ item.mount }}"
+
+- name: "[{{novg}}] Mount filesystems"
+  mount:
+    src: /dev/{{ novg }}/{{ item.mount | replace("/","",1) | replace("/","_") }}_vol
+    path: "{{ item.mount }}"
+    state: mounted
+    fstype: xfs
+    opts: defaults
+  loop: "{{sapora_mounts}}"
+  loop_control:
+    label: "Mounting {{ item.mount }}"
+
+# - name: "[{{novg}}] Display summary"
+#   debug:
+#     msg:
+#       - "Successfully processed {{ dbfs_novg | length }} entries for {{novg}} VG"
+#       - "Mounted filesystems: {{ dbfs_novg | map(attribute='mount') | list }}"

@@ -1,0 +1,13 @@
+---
+# defaults file for roles/sapecc
+INSTALL_BASEDIR: '{{installer_dump}}/SAPAppSW/kernel'
+  
+
+ASCS_PRODUCT_ID: 'NW_ABAP_ASCS:NW750.ORA.ABAP'
+DBINS_PRODUCT_ID: 'NW_ABAP_DB:NW750.ORA.ABAP'
+PAS_PRODUCT_ID: 'NW_DI:NW750.HDB.PD'
+AAS_PRODUCT_ID: 'NW_DI:NW750.ORA.PD'
+schemaName: 'SAPSR3'
+#schemaName: 'SAPSR3DB' ## Default Schema
+dbclientVersion: '19'
+dbserverVersion: '19'

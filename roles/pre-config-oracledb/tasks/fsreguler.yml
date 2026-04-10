@@ -1,0 +1,287 @@
+---
+# ========== REGULAR VGs PROCESSING ==========
+- name: Build vg_disks summary for regular VGs (excluding {{novg}})
+  set_fact:
+    vg_disks: >-
+      {{
+        vg_disks | combine({
+          (item.0): {
+            'no_of_disks': (item.1 | length),
+            'sizes': (item.1 | map(attribute='disk_size_ingb') | unique | list)[0],
+            'total_size_gb': (item.1 | map(attribute='disk_size_ingb') | sum),
+            'type': 'regular'
+          }
+        })
+      }}
+  loop: "{{ dbfs_filtered | groupby('vg') }}"
+  loop_control:
+    label: "{{ item.0 }}"
+
+# - name: Display VG disk requirements (regular)
+#   debug:
+#     var: vg_disks
+
+- name: Check existing VGs
+  shell: vgs --noheadings -o vg_name 2>/dev/null | awk '{print $1}' || true
+  register: existing_vgs
+  changed_when: false
+  failed_when: false
+
+- name: Display existing VGs
+  debug:
+    msg: "Existing VGs: {{ existing_vgs.stdout_lines }}"
+
+- name: Determine if disk discovery is needed (regular VGs)
+  set_fact:
+    vgs_to_create: "{{ vg_disks.keys() | difference(existing_vgs.stdout_lines) | list }}"
+
+- name: Display VGs to create (regular)
+  debug:
+    msg: "VGs to create: {{ vgs_to_create }}"
+
+- name: Get blank disks and normalize sizes to GB (TB -> GB)
+  set_fact:
+    disk: >-
+          {{
+            (disk | default([])) + [{
+              'disk': '/dev/' + item.key,
+              'size_raw': (item.value.size | default('0 GB')),
+              'size_gb': (
+                (
+                  item.value.size is defined and
+                  item.value.size != '' and
+                  item.value.size.split(' ') | length > 1 and
+                  item.value.size.split(' ')[1] == 'TB'
+                )
+                | ternary(
+                    (item.value.size.split(' ')[0] | float * 1024) | int,
+                    (
+                      item.value.size is defined and 
+                      item.value.size != '' and
+                      item.value.size.split(' ') | length > 0
+                    )
+                    | ternary(
+                        (item.value.size.split(' ')[0] | float) | int,
+                        0
+                      )
+                  )
+              )
+            }]
+          }}
+  when:
+    - vgs_to_create | length > 0
+    - not item.value.partitions
+    - not item.value.holders
+    - item.key not in ['fd0', 'sr0']
+    - not item.key is match("dm-.*")
+    - not item.key is match("loop.*")
+  loop: "{{ ansible_devices | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Display discovered blank disks
+  debug:
+    var: disk
+  when: vgs_to_create | length > 0
+
+- name: Initialize updated vg_disks
+  set_fact:
+    vg_disks_updated: {}
+  when: vgs_to_create | length > 0
+
+- name: Build devices list for VGs going to be created
+  set_fact:
+    vg_disks_updated: "{{ vg_disks_updated | combine({item.key: item.value | combine({'devices': matched_disks})}) }}"
+  vars:
+    matched_disks: "{{ (disk | selectattr('size_gb', 'equalto', item.value.sizes) | map(attribute='disk') | list)[:item.value.no_of_disks] }}"
+  loop: "{{ vg_disks | dict2items }}"
+  when: 
+    - vgs_to_create | length > 0
+    - item.key in vgs_to_create
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Update vg_disks with devices
+  set_fact:
+    vg_disks: "{{ vg_disks | combine(vg_disks_updated) }}"
+  when: 
+    - vgs_to_create | length > 0
+    - vg_disks_updated | length > 0
+
+# - name: Display final vg_disks with device assignments
+#   debug:
+#     var: vg_disks
+
+- name: Validate available disks space for new VGs
+  assert:
+    that:
+      - vg_disks[item].devices | default([]) | length == vg_disks[item].no_of_disks
+    fail_msg: >
+      VG '{{ item }}' needs {{ vg_disks[item].no_of_disks }} disks of {{ vg_disks[item].sizes }}GB,
+      but only {{ vg_disks[item].devices | default([]) | length }} available.
+      Available disks: {{ disk | map(attribute='disk') | list }}
+  loop: "{{ vgs_to_create }}"
+  when: vgs_to_create | length > 0
+  loop_control:
+    label: "{{ item }}"
+
+- name: Creating swap and regular filesystem entries (excluding {{novg}})
+  set_fact:
+    swap_entries: "{{ dbfs_filtered | selectattr('vg', 'equalto', 'swap') | list }}"
+    regular_entries: "{{ dbfs_filtered | rejectattr('vg', 'equalto', 'swap') | list }}"
+
+# - name: Display swap and regular entries
+#   debug:
+#     msg:
+#       - "Swap entries: {{ swap_entries | length }}"
+#       - "Regular entries: {{ regular_entries | length }}"
+
+# ========== REGULAR VGs TASKS ==========
+- name: Create Physical Volumes and Volume Groups (regular VGs)
+  community.general.lvg:
+    vg: "{{ item.key }}"
+    pvs: "{{ item.value.devices | join(',') }}"
+    state: present
+  loop: "{{ vg_disks | dict2items }}"
+  when:
+    - item.key in vgs_to_create
+    - item.value.devices | default([]) | length > 0
+  loop_control:
+    label: "VG: {{ item.key }}, Devices: {{ item.value.devices | default([]) }}"
+
+- name: Create logical volumes for regular filesystems (not last in VG)
+  lvol:
+    vg: "{{ item.vg }}"
+    lv: '{{ item.mount | replace("/","",1) | replace("/","_") }}_vol'
+    size: "{{ item.disk_size_ingb }}g"
+    state: present
+  loop: "{{ regular_entries }}"
+  when: 
+    - item != (regular_entries | selectattr('vg', 'equalto', item.vg) | list | last)
+    - (item.vg ~ ':' ~ (item.mount | replace("/","",1) | replace("/","_")) ~ '_vol') not in existing_lv_list
+  loop_control:
+    label: "VG: {{ item.vg }}, LV: {{ item.mount | replace('/','',1) | replace('/','_') }}_vol"
+
+- name: Create last logical volume in each VG with remaining space (regular filesystems)
+  lvol:
+    vg: "{{ item.vg }}"
+    lv: '{{ item.mount | replace("/","",1) | replace("/","_") }}_vol'
+    size: 100%FREE
+    state: present
+  loop: "{{ regular_entries }}"
+  when: 
+    - item == (regular_entries | selectattr('vg', 'equalto', item.vg) | list | last)
+    - (item.vg ~ ':' ~ (item.mount | replace("/","",1) | replace("/","_")) ~ '_vol') not in existing_lv_list
+  loop_control:
+    label: "VG: {{ item.vg }}, LV: {{ item.mount | replace('/','',1) | replace('/','_') }}_vol (using 100%FREE)"
+
+- name: Create logical volumes for swap (not last in swap VG)
+  lvol:
+    vg: "{{ item.vg }}"
+    lv: 'swap_{{ item.mount | replace("/","",1) | replace("/","_") }}_vol'
+    size: "{{ item.disk_size_ingb }}g"
+    state: present
+  loop: "{{ swap_entries }}"
+  when: 
+    - item != (swap_entries | selectattr('vg', 'equalto', item.vg) | list | last)
+    - (item.vg ~ ':swap_' ~ (item.mount | replace("/","",1) | replace("/","_")) ~ '_vol') not in existing_lv_list
+  loop_control:
+    label: "VG: {{ item.vg }}, Swap LV: swap_{{ item.mount | replace('/','',1) | replace('/','_') }}_vol"
+
+- name: Create last logical volume for swap with remaining space
+  lvol:
+    vg: "{{ item.vg }}"
+    lv: 'swap_{{ item.mount | replace("/","",1) | replace("/","_") }}_vol'
+    size: 100%FREE
+    state: present
+  loop: "{{ swap_entries }}"
+  when: 
+    - item == (swap_entries | selectattr('vg', 'equalto', item.vg) | list | last)
+    - (item.vg ~ ':swap_' ~ (item.mount | replace("/","",1) | replace("/","_")) ~ '_vol') not in existing_lv_list
+  loop_control:
+    label: "VG: {{ item.vg }}, Swap LV: swap_{{ item.mount | replace('/','',1) | replace('/','_') }}_vol (using 100%FREE)"
+
+- name: Check existing filesystems (regular mounts)
+  command: blkid -o value -s TYPE /dev/{{ item.vg }}/{{ item.mount | replace("/","",1) | replace("/","_") }}_vol
+  register: fs_check
+  changed_when: false
+  failed_when: false
+  loop: "{{ regular_entries }}"
+  loop_control:
+    label: "{{ item.mount }}"
+
+- name: Format new filesystems with XFS (regular mounts)
+  filesystem:
+    fstype: xfs
+    dev: /dev/{{ item.item.vg }}/{{ item.item.mount | replace("/","",1) | replace("/","_") }}_vol
+  loop: "{{ fs_check.results }}"
+  when: item.rc != 0
+  loop_control:
+    label: "Formatting {{ item.item.mount }}"
+
+- name: Check existing swap signatures
+  command: blkid -o value -s TYPE /dev/{{ item.vg }}/swap_{{ item.mount | replace("/","",1) | replace("/","_") }}_vol
+  register: swap_check
+  changed_when: false
+  failed_when: false
+  loop: "{{ swap_entries }}"
+  loop_control:
+    label: "swap_{{ item.mount | replace('/','',1) | replace('/','_') }}_vol"
+
+- name: Format swap volumes
+  command: mkswap /dev/{{ item.item.vg }}/swap_{{ item.item.mount | replace("/","",1) | replace("/","_") }}_vol
+  loop: "{{ swap_check.results }}"
+  when: item.rc != 0 or item.stdout != 'swap'
+  loop_control:
+    label: "Creating swap on {{ item.item.vg }}/swap_{{ item.item.mount | replace('/','',1) | replace('/','_') }}_vol"
+
+- name: Ensure mount points exist (regular filesystems)
+  file:
+    path: "{{ item.mount }}"
+    state: directory
+    mode: '0755'
+  loop: "{{ regular_entries }}"
+  loop_control:
+    label: "Creating directory {{ item.mount }}"
+
+- name: Mount regular filesystems
+  mount:
+    src: /dev/{{ item.vg }}/{{ item.mount | replace("/","",1) | replace("/","_") }}_vol
+    path: "{{ item.mount }}"
+    state: mounted
+    fstype: xfs
+    opts: defaults
+  loop: "{{ regular_entries }}"
+  loop_control:
+    label: "Mounting {{ item.mount }}"
+
+- name: Enable and mount swap volumes
+  mount:
+    src: /dev/{{ item.vg }}/swap_{{ item.mount | replace("/","",1) | replace("/","_") }}_vol
+    path: none
+    fstype: swap
+    opts: sw
+    state: present
+  loop: "{{ swap_entries }}"
+  loop_control:
+    label: "Adding swap {{ item.vg }}/swap_{{ item.mount | replace('/','',1) | replace('/','_') }}_vol to fstab"
+
+- name: Activate swap volumes
+  command: swapon /dev/{{ item.vg }}/swap_{{ item.mount | replace("/","",1) | replace("/","_") }}_vol
+  loop: "{{ swap_entries }}"
+  register: swapon_result
+  changed_when: swapon_result.rc == 0
+  failed_when: false
+  loop_control:
+    label: "Activating swap {{ item.vg }}/swap_{{ item.mount | replace('/','',1) | replace('/','_') }}_vol"
+
+- name: Display active swap
+  command: swapon --show
+  register: swap_status
+  changed_when: false
+  when: swap_entries | length > 0
+
+- name: Show swap status
+  debug:
+    var: swap_status.stdout_lines
+  when: swap_entries | length > 0

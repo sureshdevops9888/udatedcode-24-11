@@ -1,0 +1,73 @@
+- name: Check the HANA DB status 
+  shell: | 
+  become: true
+  become_user: "{{sapSid|lower}}adm"
+  become_method: sudo
+  register: dbstatus
+  when: groups.db_1 is defined and inventory_hostname in groups.db_1
+
+- name: Display HANA DB Status
+  debug:
+    msg: 
+      - "Database status"
+      - "{{dbstatus.stdout_lines}}"
+  when: groups.hana_1 is defined and inventory_hostname in groups.hana_1
+
+- name: Check [A]SCS Status 
+  shell: |
+      export PATH=/home/{{sapSid|upper}}adm/bin:/usr/local/bin:/bin:/usr/bin:/usr/lib/mit/bin:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64:/usr/sap/{{sapSid|upper}}/SYS/exe/run:/home/{{sapSid|upper}}adm
+      export LD_LIBRARY_PATH=/usr/sap/{{sapSid|upper}}/SYS/exe/run:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64
+      export DIR_LIBRARY=/usr/sap/{{sapSid|upper}}/SYS/exe/run
+      /usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64/sapcontrol -nr {{ascsInsNo}} -function GetProcessList || /bin/true
+  become: true
+  become_user: "{{sapSid|lower}}adm"
+  become_method: sudo
+  register: ascsstatus
+  when: groups.ascs_1 is defined and inventory_hostname in groups.ascs_1
+
+- name: Display [A]SCS Status
+  debug:
+    msg: 
+      - "[A]SCS status" 
+      - "{{ascsstatus.stdout_lines}}"
+  when: groups.ascs_1 is defined and inventory_hostname in groups.ascs_1
+
+- name: Check PAS Status 
+  shell: |
+      export PATH=/home/{{sapSid|upper}}adm/bin:/usr/local/bin:/bin:/usr/bin:/usr/lib/mit/bin:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64:/usr/sap/{{sapSid|upper}}/SYS/exe/run:/home/{{sapSid|upper}}adm:/usr/sap/{{sapSid|upper}}/hdbclient
+      export LD_LIBRARY_PATH=/usr/sap/{{sapSid|upper}}/SYS/exe/run:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64:/usr/sap/{{sapSid|upper}}/hdbclient
+      export DIR_LIBRARY=/usr/sap/{{sapSid|upper}}/SYS/exe/run 
+      export dbms_type=HDB
+      /usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64/sapcontrol -nr {{pasInsNo}} -function GetProcessList || /bin/true
+  become: true
+  become_user: "{{sapSid|lower}}adm"
+  become_method: sudo
+  register: passtatus
+  when: groups.pas_1 is defined and inventory_hostname in groups.pas_1
+
+- name: Display PAS Status
+  debug:
+    msg: 
+      - "PAS status" 
+      - "{{passtatus.stdout_lines}}"
+  when: groups.pas_1 is defined and inventory_hostname in groups.pas_1 
+
+- name: Check AAS Status 
+  shell: |
+      export PATH=/home/{{sapSid|upper}}adm/bin:/usr/local/bin:/bin:/usr/bin:/usr/lib/mit/bin:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64:/usr/sap/{{sapSid|upper}}/SYS/exe/run:/home/{{sapSid|upper}}adm:/usr/sap/{{sapSid|upper}}/hdbclient
+      export LD_LIBRARY_PATH=/usr/sap/{{sapSid|upper}}/SYS/exe/run:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64:/usr/sap/{{sapSid|upper}}/hdbclient 
+      export DIR_LIBRARY=/usr/sap/{{sapSid|upper}}/SYS/exe/run 
+      export dbms_type=HDB 
+      /usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64/sapcontrol -nr {{aasInsNo}} -function GetProcessList || /bin/true
+  become: true
+  become_user: "{{sapSid|lower}}adm"
+  become_method: sudo
+  when: groups.aas_1 is defined and inventory_hostname in groups.aas_1
+  register: aasstatus
+
+- name: Display AAS Status
+  debug:
+    msg: 
+      - "AAS status" 
+      - "{{aasstatus.stdout_lines}}"
+  when: groups.aas_1 is defined and inventory_hostname in groups.aas_1 

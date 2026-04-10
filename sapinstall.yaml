@@ -1,0 +1,66 @@
+- name: SAP installation 
+  hosts: all
+  become: true
+  become_method: sudo
+  any_errors_fatal: true
+  vars_files: 
+    - variables_sap.yaml
+  pre_tasks:
+    - group_by:
+        key: running
+
+    - name: Check if SID defined
+      fail:
+        msg: "SID of system is not defined"
+      when: sapSid|length == 0 or sapSid|length > 3 or sapSid|length < 3
+
+    - name: Check if masterpassword defined
+      fail:
+        msg: "Masterpassword  of system is not defined"
+      when: masterPassword|length == 0
+
+    - name: Check if installation stack defined
+      fail:
+        msg: "Installation Stack of system not defined"
+      when: stack|length == 0
+
+    - name : Validaing SAP Common Parameters
+      include_role:
+        name: pre-config-common
+
+    - name : Validation of SAP DB Parameters
+      include_role:
+        name: pre-config-oracledb
+      when: inventory_hostname in groups.oracledb
+
+    - name : Validation of SAP APP Parameters 
+      include_role:
+        name: pre-config-sapapp
+      when: inventory_hostname in groups.app
+
+  tasks:
+    - name: Installing HA Hana DB
+      include_role:
+        name: oracledb
+      when: inventory_hostname in groups.oracledb
+
+    - name: Installing sap APP - {{stack|upper}}
+      include_role:
+        name: ecc
+      when: ( inventory_hostname in groups.app ) and ( stack == 'ecc')
+
+  post_tasks:
+
+    - name: Get status of Installation
+      include_role:
+      name: sapHA_post
+    
+    - name: UnMount the SapSoftwaredump Fsx 
+      mount:
+        path: "{{sap_media_dump}}"
+        src: "{{sap_media_source}}"
+        fstype: nfs4
+        opts: nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2
+        state: unmounted 
+
+

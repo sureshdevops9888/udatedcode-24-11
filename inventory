@@ -1,0 +1,41 @@
+localhost ansible_connection=local
+
+[build:children]
+app
+oracledb
+
+[oracledb:children]
+db_1
+
+[db_1]
+dbhost1
+
+[ascs_1]
+CIhost
+
+[pas_1]
+CIhost
+
+[dbinst_1]
+CIhost
+
+[aas_1]
+AAPhost1
+AAPhost2
+
+[app:children]
+ascs_1
+dbinst_1
+pas_1
+aas_1
+
+
+[build]
+dbhost1 ansible_host=ip virtualhost=Z1Xdb1
+CIhost1 ansible_host=ip virtualhost=Z1Xci1
+AAPhost1 ansible_host=ip virtualhost=Z1Xaap1
+AAPhost2 ansible_host=ip virtualhost=Z1Xaap2
+
+[build:vars]
+ansible_user=devopsuser
+ansible_ssh_common_args='-o StrictHostKeyChecking=no'

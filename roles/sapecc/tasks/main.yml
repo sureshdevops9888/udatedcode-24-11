@@ -1,0 +1,258 @@
+---
+# tasks file for roles/sapecc
+- name: Check if required FS exists
+  include: mount_check.yml
+  loop:
+    - '/sapmnt/{{ sapSid|upper }}'
+    - '/usr/sap/'
+    - '/usr/sap/trans'
+    - '/tmp/install'
+    - '/oracle/client'
+
+- name: Creating SAP group required for the Installation
+  group:
+    name: sapinst
+    state: present
+
+- name: Assigning required permission on /sapmnt
+  file:
+    path: '/sapmnt/{{ sapSid|upper }}'
+    state: directory
+    mode: '0775' 
+    owner: '{{sapSid|lower}}adm'
+    group: sapsys 
+
+- name: Creating installation required directories
+  file:
+    path: "{{item}}"
+    state: directory
+    mode: '0775'
+    group: sapinst
+  loop:
+    - '/tmp/install'
+    - '/tmp/install/tmpinst'
+    - '/tmp/install/tmpinst/inifile'
+    - '/tmp/install/tmpinst/ASCS'
+    - '/tmp/install/tmpinst/DB'
+    - '/tmp/install/tmpinst/PAS'
+    - '/tmp/install/tmpinst/AAS'
+
+- name: Create start_dir.cd file with required entries
+  lineinfile:
+    line: |
+      {{INSTALL_BASEDIR}}
+      {{INSTALL_BASEDIR}}/SWPM
+    state: present
+    path: /tmp/install/tmpinst/{{item}}/start_dir.cd
+    create: yes
+    group: sapinst
+    mode: '0774'
+  loop:
+    - 'AAS'
+    - 'ASCS'
+    - 'DB'
+    - 'PAS'    
+
+- name: Copy file based on install role
+  template: 
+    src: inifile_ASCS.params
+    dest: /tmp/install/tmpinst/inifile
+    group: sapinst
+    mode: '0774'
+  when: inventory_hostname in groups.ascs_1
+
+- name: Copy file based on install role
+  template: 
+    src: inifile_DBInstance.params
+    dest: /tmp/install/tmpinst/inifile
+    group: sapinst
+    mode: '0774'
+  when: inventory_hostname in groups.dbinst_1
+
+- name: Copy file based on install role
+  template: 
+    src: inifile_PAS.params
+    dest: /tmp/install/tmpinst/inifile
+    group: sapinst
+    mode: '0774'
+  when: inventory_hostname in groups.pas_1
+
+- name: Copy file based on install role
+  template: 
+    src: inifile_AAS.params
+    dest: /tmp/install/tmpinst/inifile
+    group: sapinst
+    mode: '0774'
+  when: inventory_hostname in groups.aas_1
+
+- name: Check if ASCS already installed
+  stat:
+    path: /tmp/install/tmpinst/ASCS/installationSuccesfullyFinished.dat
+  register: ascsexist
+  when: ( inventory_hostname in groups.ascs_1 )
+
+- name: Status of ASCS Service 
+  shell: |
+      export LD_LIBRARY_PATH=/usr/sap/{{sapSid|upper}}/SYS/exe/run:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64
+      export PATH=/home/{{sapSid|upper}}adm/bin:/usr/local/bin:/bin:/usr/bin:/usr/lib/mit/bin:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64:/usr/sap/{{sapSid|upper}}/SYS/exe/run:/home/{{sapSid|upper}}adm 
+      export DIR_LIBRARY=/usr/sap/{{sapSid|upper}}/SYS/exe/run 
+      /usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64/sapcontrol -nr {{ascsInsNo}} -function GetProcessList || /bin/true
+  become: true
+  become_user: "{{sapSid|lower}}adm"
+  become_method: sudo
+  ignore_errors: true 
+  register: ascsservice
+  when: ( inventory_hostname in groups.ascs_1 ) and ( ascsexist.stat.exists )
+
+- name: Display ASCS status
+  debug:
+    msg: 
+      - "ASCS Already installed, skipping installation"
+      - "{{ascsservice.stdout_lines}}"
+  when: ( inventory_hostname in groups.ascs_1 ) and ( ascsexist.stat.exists )
+
+- name: Installing Component - ASCS
+  shell: "{{INSTALL_BASEDIR}}/SWPM/sapinst SAPINST_INPUT_PARAMETERS_URL=/tmp/install/tmpinst/inifile/inifile_ASCS.params SAPINST_EXECUTE_PRODUCT_ID={{ASCS_PRODUCT_ID}} SAPINST_SKIP_DIALOGS=true SAPINST_START_GUISERVER=false SAPINST_CWD=/tmp/install/tmpinst/ASCS"
+  register: ascsinstall
+  when: inventory_hostname in groups.ascs_1 and ( ascsexist.stat.exists == False )
+
+- name: Check if ASCS installed succesfully
+  stat:
+    path: /tmp/install/tmpinst/ASCS/installationSuccesfullyFinished.dat
+  register: ascsexistnew
+  when: ( inventory_hostname in groups.ascs_1 ) 
+
+- name: Status of ASCS installation
+  debug:
+    msg: "ASCS deployment succesfull"
+  when:  ( inventory_hostname in groups.ascs_1 ) and  (ascsexistnew.stat.exists)
+- name: Status of ASCS installation
+  fail:
+    msg: "ASCS deployment unsuccesfull"
+  when:  ( inventory_hostname in groups.ascs_1 ) and (ascsexistnew.stat.exists == False )
+
+- name: Check if DBInstance has already been deployed and completed
+  stat:
+    path: /tmp/install/tmpinst/DB/installationSuccesfullyFinished.dat
+  register: dbinstexist
+  when: inventory_hostname in groups.dbinst_1
+
+- name: Display DBInstance status
+  debug:
+    msg: DBInstance already Deployed, skipping installation 
+  when: ( inventory_hostname in groups.dbinst_1 ) and ( dbinstexist.stat.exists )
+
+- name: Installing Components - DB Instance
+  shell: "{{INSTALL_BASEDIR}}/SWPM/sapinst SAPINST_INPUT_PARAMETERS_URL=/tmp/install/tmpinst/inifile/inifile_DBInstance.params SAPINST_EXECUTE_PRODUCT_ID={{DBINS_PRODUCT_ID}} SAPINST_SKIP_DIALOGS=true SAPINST_START_GUISERVER=false SAPINST_CWD=/tmp/install/tmpinst/DB" 
+  register: dbinstinstall
+  when: inventory_hostname in groups.dbinst_1 and ( dbinstexist.stat.exists == False )
+
+- name: Check if DBInstance completed succesfully 
+  stat:
+    path: /tmp/install/tmpinst/DB/installationSuccesfullyFinished.dat
+  register: dbinstexistnew
+  when: inventory_hostname in groups.dbinst_1
+
+- name: Status of DB Instance installation
+  debug:
+    msg: "DB Instance deployment succesfull"
+  when:  ( inventory_hostname in groups.dbinst_1 ) and ( dbinstexistnew.stat.exists )
+
+- name: Status of DB Instance installation
+  fail:
+    msg: "DB Instance deployment unsuccesfull"
+  when: ( inventory_hostname in groups.dbinst_1 ) and ( dbinstexistnew.stat.exists == False )
+
+- name: Check if PAS already installed
+  stat:
+    path: /tmp/install/tmpinst/PAS/installationSuccesfullyFinished.dat
+  register: pasexist
+  when: inventory_hostname in groups.pas_1 
+
+- name: Status of PAS Service 
+  shell: | 
+      export PATH=/home/{{sapSid|upper}}adm/bin:/usr/local/bin:/bin:/usr/bin:/usr/lib/mit/bin:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64:/usr/sap/{{sapSid|upper}}/SYS/exe/run:/home/{{sapSid|upper}}adm:/usr/sap/{{sapSid|upper}}/hdbclient 
+      export LD_LIBRARY_PATH=/usr/sap/{{sapSid|upper}}/SYS/exe/run:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64:/usr/sap/{{sapSid|upper}}/hdbclient 
+      export DIR_LIBRARY=/usr/sap/{{sapSid|upper}}/SYS/exe/run 
+      export dbms_type=HDB 
+      /usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64/sapcontrol -nr {{pasInsNo}} -function GetProcessList || /bin/true
+  become: true
+  become_user: "{{sapSid|lower}}adm"
+  become_method: sudo
+  ignore_errors: true
+  register: passervice
+  when: ( inventory_hostname in groups.pas_1 ) and ( pasexist.stat.exists )
+
+- name: Display PAS status
+  debug:
+    msg:
+      - "PAS Already installed, skipping installation" 
+      - "{{passervice.stdout_lines}}"
+  when: ( inventory_hostname in groups.pas_1 ) and ( pasexist.stat.exists )
+
+- name: Installing Components - PAS 
+  shell: "{{INSTALL_BASEDIR}}/SWPM/sapinst SAPINST_INPUT_PARAMETERS_URL=/tmp/install/tmpinst/inifile/inifile_PAS.params SAPINST_EXECUTE_PRODUCT_ID={{PAS_PRODUCT_ID}} SAPINST_SKIP_DIALOGS=true SAPINST_START_GUISERVER=false SAPINST_CWD=/tmp/install/tmpinst/PAS"
+  register: pasinstall
+  when: inventory_hostname in groups.pas_1 and ( pasexist.stat.exists == False )
+
+- name: Check if PAS installed sucesfully
+  stat:
+    path: /tmp/install/tmpinst/PAS/installationSuccesfullyFinished.dat
+  register: pasexistnew
+  when: inventory_hostname in groups.pas_1 
+
+- name: Status of PAS installation
+  debug:
+    msg: "PAS deployment succesfull"
+  when: ( inventory_hostname in groups.pas_1 ) and ( pasexistnew.stat.exists )
+- name: Status of PAS installation
+  fail:
+    msg: "PAS deployment unsuccesfull"
+  when: ( inventory_hostname in groups.pas_1 ) and ( pasexistnew.stat.exists == False )
+
+- name: Check if AAS already installed
+  stat:
+    path: /tmp/install/tmpinst/AAS/installationSuccesfullyFinished.dat
+  register: aasexist
+  when: inventory_hostname in groups.aas_1 
+
+- name: status of AAS Service 
+  shell: |
+      export PATH=/home/{{sapSid|upper}}adm/bin:/usr/local/bin:/bin:/usr/bin:/usr/lib/mit/bin:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64:/usr/sap/{{sapSid|upper}}/SYS/exe/run:/home/{{sapSid|upper}}adm:/usr/sap/{{sapSid|upper}}/hdbclient
+      export LD_LIBRARY_PATH=/usr/sap/{{sapSid|upper}}/SYS/exe/run:/usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64:/usr/sap/{{sapSid|upper}}/hdbclient 
+      export DIR_LIBRARY=/usr/sap/{{sapSid|upper}}/SYS/exe/run 
+      export dbms_type=HDB 
+      /usr/sap/{{sapSid|upper}}/SYS/exe/uc/linuxx86_64/sapcontrol -nr {{aasInsNo}} -function GetProcessList || /bin/true
+  become: true
+  become_user: "{{sapSid|lower}}adm"
+  become_method: sudo
+  ignore_errors: true
+  register: aasservice
+  when: ( inventory_hostname in groups.aas_1 ) and ( aasexist.stat.exists )
+
+- name: Display the AAS status
+  debug:
+    msg:
+      - "AAS Already installed, skipping installation" 
+      - "{{aasservice.stdout_lines}}"
+  when: ( inventory_hostname in groups.aas_1 ) and ( aasexist.stat.exists )
+
+- name: Installing Components - AAS 
+  shell: "{{INSTALL_BASEDIR}}/SWPM/sapinst SAPINST_INPUT_PARAMETERS_URL=/tmp/install/tmpinst/inifile/inifile_AAS.params SAPINST_EXECUTE_PRODUCT_ID={{AAS_PRODUCT_ID}} SAPINST_SKIP_DIALOGS=true SAPINST_START_GUISERVER=false SAPINST_CWD=/tmp/install/tmpinst/AAS"
+  register: aasinstall
+  when: inventory_hostname in groups.aas_1  and ( aasexist.stat.exists == False )
+
+- name: Check if AAS installed sucesfully 
+  stat:
+    path: /tmp/install/tmpinst/AAS/installationSuccesfullyFinished.dat
+  register: aasexistnew
+  when: inventory_hostname in groups.aas_1
+
+- name: Status of AAS installation
+  debug:
+    msg: "AAS deployment succesfull"
+  when: ( inventory_hostname in groups.aas_1 ) and ( aasexist.stat.exists )
+- name: Status of AAS installation
+  fail:
+    msg: "AAS deployment unsuccesfull"
+  when: ( inventory_hostname in groups.aas_1 ) and ( aasexistnew.stat.exists == False )

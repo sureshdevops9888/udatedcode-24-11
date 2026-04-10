@@ -1,0 +1,179 @@
+---
+# tasks file for roles/pre-config-common
+# - name: Update the /etc/hosts file with node name
+#   lineinfile:
+#     path: /etc/hosts
+#     regexp: ".*\t{{ hostvars[item]['ansible_hostname']}}\t{{ hostvars[item]['ansible_hostname']}}"
+#     line: "{{ hostvars[item]['ansible_default_ipv4']['address']}}\t{{ hostvars[item]['ansible_fqdn']}}\t{{ hostvars[item]['ansible_hostname']}}\t{% for name in hostvars[item].group_names %} {%- if 'virtualhost_' in name -%} {{name.split('_')[2:]|join('-')}}.{{ansible_domain}} {% endif %} {%- endfor -%} \t{% for name in hostvars[item].group_names %} {%- if 'virtualhost_' in name -%} {{name.split('_')[2:]|join('-')}} {%- endif -%} {%- endfor -%}"
+#     state: present
+#     backup: yes
+#   loop: "{{groups['running']}}"
+#   when: ( sbd_servers is not defined) or ( not inventory_hostname in sbd_servers )
+#   register: etchostsupdate
+#   ignore_errors: true
+
+- name: Update the /etc/hosts file with node name
+  lineinfile:
+    path: /etc/hosts
+    regexp: ".*\t{{ hostvars[item]['ansible_hostname']}}\t{{ hostvars[item]['ansible_hostname']}}"
+    line: "{{ hostvars[item]['ansible_default_ipv4']['address']}}\t{{ hostvars[item]['ansible_fqdn']}}\t{{ hostvars[item]['ansible_hostname']}}\t{{ hostvars[item]['virtualhost']}}.{{ansible_domain}}\t{{ hostvars[item]['virtualhost']}}"
+    state: present
+    backup: yes
+  loop: "{{groups['running']}}"
+  register: etchostsupdate
+  ignore_errors: true
+
+- name: Update the timezone
+  timezone:
+    name: "{{timezone}}"
+
+- name: Create SAP required groups
+  group:
+    name: '{{item.name}}'
+    gid: '{{item.gid}}'
+  loop: '{{gsec}}'
+  when: ( item.name is defined ) and ( item.gid is defined )
+ 
+- name: Creating group sapsys
+  group:
+    name: sapsys
+    gid: "{{gid}}"
+  when: gid is defined
+ 
+- name: Creating secondory group list
+  set_fact:
+    mylist: "{{gsec|map(attribute='name')|join(',')}}"
+  when: gsec is defined
+ 
+- name: Creating {{sapSid|lower}}adm user
+  user:
+    name: '{{sapSid|lower}}adm'
+    uid: '{{uid}}'
+    group: sapsys
+    groups: '{{mylist}}'
+    shell: /bin/csh
+    password: "{{masterPassword | password_hash('sha512')}}"
+  when: account is defined and gsec is defined
+
+- name: Install the required software packages
+  dnf:
+    name: '{{pkg}}'
+    state: latest
+    update_cache: true
+
+- name: Install Data Provider for SAP servers 
+  dnf:
+    name: 'https://aws-sap-data-provider.s3.amazonaws.com/Installers/aws-sap-dataprovider-rhel.x86_64.rpm'
+    state: present
+
+- name: Set sysctl.d Parameter in File - /etc/sysctl.d/99-sap.conf
+  copy:
+    src: 99-sap.conf-sysctl
+    dest: /etc/sysctl.d/99-sap.conf
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Set limits.d Parameter in File -  /etc/security/limits.d/99-sap.conf
+  copy:
+    src: 99-sap.conf-limit
+    dest:  /etc/security/limits.d/99-sap.conf
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Reload sysctl.conf file
+  shell: |
+    sysctl -p
+
+- name: Restart Service
+  service:
+    name: uuidd
+    enabled: true
+    state: restarted
+
+# - name: Common Task || Gather Total Memory
+#   setup:
+#     filter: "ansible_memtotal_mb"
+
+# - name: Common Task || Calculate Required Swap space
+#   set_fact:
+#     swap_GB: >-
+#       {% set ram_GB = (ansible_facts.ansible_memtotal_mb / 1024) | float %)}
+#       {% if ram_GB < 32 %}
+#         {{ (ram_GB *2 ) | round(0, 'ceil') }}
+#       {% lif ram_GB < 64 %}
+#         64
+#       {% elif ram_GB < 128 %}
+#         96
+#       {% elif ram_GB < 256 %}
+#         128
+#       {% elif ram_GB < 512 %}
+#         160
+#       % elif ram_GB < 1024 %}
+#         192
+#       {% elif ram_GB < 2048 %}
+#         224
+#       {% elif ram_GB < 4096 %}
+#         256
+#       {% else %}
+#         256
+#       {% endif % }
+
+# - name: Common Task || Ensuring swap disk is correct
+#   command:
+#     cmd: "parted {{ swap_device | regex_replace('[0-9]+$', '') }} resizepart {{ swap_device | regex_replace('^.*([0-9]+)$', '\\1') }} {{ swap_size_gb }}GB"
+#   when: swap_device is defined
+#   ignore_errors: true
+
+# - name: Common Task || Format Swap disk
+#   command:
+#     cmd: "mkswap {{ swap_device }}"
+#   when: swap_device is defined
+
+# - name: Common Task || Enable Swap
+#   command: 
+#     cmd: "swapon {{ swap_device }}"
+#   when: swap_device is defined
+
+# - name: Common Task || Make Swap entry in /etc/fstab file
+#   lineinfile:
+#     path: /etc/fstab
+#     line: "{{ swap_device }}  none  swap  defaults  0 0"
+#     state: present
+#     backup: yes
+
+# - name: Edit /etc/idmapd configuration to update ownership
+#   replace:
+#     path: /etc/idmapd.conf
+#     regexp: '{{item}}'
+#     replace: 'Domain = defaultv4iddomain.com'
+#   loop:
+#     - '(^Domain =.*)'
+
+
+- name: Mount the SapSoftware_dump Fsx 
+  mount:
+    path: "{{sap_media_dump}}"
+    src: "{{sap_media_source}}"
+    fstype: nfs
+    opts: nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2
+    state: mounted 
+
+- name: Ensure mount point directory exists
+  file:
+    path: /mnt/mytmpfs
+    state: directory
+    mode: '0755'
+
+- name: Mount tmpfs filesystem
+  mount:
+    path: /mnt/mytmpfs
+    src: tmpfs
+    fstype: tmpfs
+    opts: size={{tmpfs_size}},mode=0777 # Customize size and permissions as needed
+    state: mounted # Ensures it's actively mounted and configured in fstab
+
+
+
+  
